@@ -11,6 +11,12 @@ fonte pixel e SFX chiptune via Web Audio — tudo gerado por código, sem assets
 Inspirado no Taskbar Hero: **o jogo continua progredindo mesmo minimizado
 ou fechado**, porque o motor avança por relógio de parede (timestamps) e não
 por quadros. Ao voltar, um Relatório de Patrulha mostra o que a nave fez.
+Prefere presença total? A opção **Patrulha offline** (aba CONFIG) desliga
+isso: o jogo só progride com a página aberta — pesquisas e suprimentos
+também pausam na ausência.
+
+No primeiro acesso, o **Registro de Piloto** pede seu nome (dá para trocar
+depois no CONFIG): ele aparece no HUD e nos relatórios de patrulha.
 
 ## Loop do jogo
 
@@ -25,6 +31,10 @@ por quadros. Ao voltar, um Relatório de Patrulha mostra o que a nave fez.
   - 1,6 s de telegrafia piscando na tela — dá para ver o que vem.
 - **MELHORIAS** — upgrades compráveis: dano, cadência, multitiro, crítico,
   casco, escudo, drones de reparo, drones de escolta, sucata de valor.
+- **ARMAMENTO PROGRESSIVO** — o ESPECIAL começa com a Rajada de Tiros; o
+  Canhão de Laser (3), o Torpedo de Fótons (8) e a Bomba de Prótons (15)
+  são desbloqueados em sequência com **sucata de chefes**, sobrevivendo ao
+  prestígio como tudo na Oficina.
 - **PESQUISA** — upgrades por tempo real (3-8 min), completam sozinhos,
   mesmo com o jogo fechado; +1 slot por compra na Oficina. Suprimento
   automático gratuito a cada 15 min reais.
@@ -40,6 +50,11 @@ por quadros. Ao voltar, um Relatório de Patrulha mostra o que a nave fez.
   respawn leva 8 s — invista em casco, escudo e cascos novos no Hangar.
 - **SALTO QUÂNTICO** (prestígio) na onda 25+: recomeça em troca de Matéria
   Escura (+2% permanente de dano e créditos por unidade).
+- **REGISTRO DE PILOTO** — escolha o nome do comandante no primeiro acesso
+  (e troque na aba CONFIG); o nome aparece no HUD e nos relatórios.
+- **PATRULHA OFFLINE: ON/OFF** — padrão ON (a nave patrulha sozinha, mesmo
+  com o jogo fechado). Desligue para o modo presença: nenhum progresso
+  durante a ausência.
 - Cenário vivo: **planetas, constelações, nebulosas** à deriva e, de vez em
   quando, um **buraco negro** cruzando o fundo.
 - Clique na tela para disparar uma **rajada manual** (recarga 3 s).

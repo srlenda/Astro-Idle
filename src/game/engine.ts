@@ -15,6 +15,9 @@ export const PRESTIGE_WAVE = 25;
 export const SUPPLY_MS = 15 * 60 * 1000; // suprimento a cada 15 min reais
 const APPROX_THRESHOLD_MS = 90 * 1000; // acima disso, simula 90s + aproximação
 const AUTO_BUY_INTERVAL = 2.5; // intervalo entre compras automáticas de melhoria (s)
+// PATRULHA OFFLINE desligada (modo presença): gaps acima disso não rendem
+// progresso — o relógio interno (pesquisas, suprimentos) congela junto.
+const PATROL_GRACE_MS = 10 * 1000;
 
 // ---------------------------------------------------------------------------
 // Tipos
@@ -104,6 +107,13 @@ export const SHIP_SPECIALS: ShipSpecialDef[] = [
   { kind: 'proton',  name: 'Bomba de Prótons',  desc: 'detonação que atinge TODOS os inimigos em tela', tag: 'homenagem a Star Wars' },
 ];
 
+// ARMAMENTO PROGRESSIVO: a Rajada de Tiros já vem instalada; os demais são
+// desbloqueados em sequência com SUCATA de chefes (aba Melhorias). O índice
+// aqui é o tier a desbloquear: 0=laser, 1=torpedo, 2=proton.
+export const SPECIAL_SCRAP_COSTS = [3, 8, 15];
+export const specialUnlockedAt = (tier: number): ShipSpecialKind[] =>
+  SHIP_SPECIALS.slice(0, tier + 1).map((s) => s.kind);
+
 // ESCUDO ANTI-ESPECIAL DO CHEFE: todo chefe carrega um gerador de campo que
 // absorve 60% do dano causado pelo ESPECIAL da nave (os 4 tipos). Tiros
 // normais, drones e críticos passam direto — o ESPECIAL continua ótimo para
@@ -180,11 +190,12 @@ export interface GameState {
   researchActive: ResearchRun[];
   scrapUpg: Record<ScrapId, number>;
   hangar: { owned: number[]; current: number };
-  special: { kind: ShipSpecialKind };
+  special: { kind: ShipSpecialKind; tier: number }; // tier 0..3 = quantos armamentos liberados
   bossHpLeft: number; // dano persistente do chefe da onda atual (0 = intacto/morto)
   supply: { lastAt: number; buffs: SupplyBuffs };
   stats: { kills: number; bossKills: number; bossKillsRun: number; totalCredits: number; playMs: number; bestWave: number; matterEarned: number; prestiges: number; deaths: number };
-  settings: { sfx: boolean; music: boolean; autoSpecial: boolean; autoBuy: boolean; autoPriority: AutoPriority; scanlines: boolean; dmgNums: boolean };
+  settings: { sfx: boolean; music: boolean; autoSpecial: boolean; autoBuy: boolean; autoPriority: AutoPriority; scanlines: boolean; dmgNums: boolean; patrolOffline: boolean };
+  pilotName: string; // '' = ainda não registrado (mostra o Registro de Piloto)
   lastSeen: number;
 }
 
@@ -244,7 +255,7 @@ function freshState(): GameState {
     credits: 0, scraps: 0,
     wave: 1,
     upg: { damage: 0, fireRate: 0, multishot: 0, crit: 0, specialDmg: 0, specialCd: 0, hull: 0, shield: 0, nullifier: 0, regen: 0, drones: 0, droneDmg: 0, salvage: 0 },
-    special: { kind: 'burst' },
+    special: { kind: 'burst', tier: 0 },
     bossHpLeft: 0,
     researchDone: { ammo: 0, cooler: 0, armor: 0, magnet: 0, tactical: 0, reactive: 0 },
     researchActive: [],
@@ -252,7 +263,8 @@ function freshState(): GameState {
     hangar: { owned: [0], current: 0 },
     supply: { lastAt: Date.now(), buffs: { dmg: 0, creds: 0, rate: 0, hp: 0, shield: 0 } },
     stats: { kills: 0, bossKills: 0, bossKillsRun: 0, totalCredits: 0, playMs: 0, bestWave: 1, matterEarned: 0, prestiges: 0, deaths: 0 },
-    settings: { sfx: true, music: true, autoSpecial: true, autoBuy: true, autoPriority: 'cheapest', scanlines: true, dmgNums: true },
+    settings: { sfx: true, music: true, autoSpecial: true, autoBuy: true, autoPriority: 'cheapest', scanlines: true, dmgNums: true, patrolOffline: true },
+    pilotName: '',
     lastSeen: Date.now(),
   };
 }
@@ -268,11 +280,20 @@ function migrate(s: GameState): GameState {
     researchDone: { ...def.researchDone, ...s.researchDone },
     scrapUpg: { ...def.scrapUpg, ...s.scrapUpg },
     hangar: { owned, current: owned.includes(cur) ? cur : 0 },
-    special: { kind: SHIP_SPECIALS.some((x) => x.kind === s.special?.kind) ? s.special.kind : 'burst' },
+    // MIGRAÇÃO DE ARMAMENTO: save antigo não tinha tier — o ESPECIAL equipado
+    // (e tudo antes dele na sequência) é liberado de graça, o resto fica
+    // trancado até comprar com sucata.
+    special: (() => {
+      const idx = SHIP_SPECIALS.findIndex((x) => x.kind === s.special?.kind);
+      const kind = idx >= 0 ? s.special.kind : 'burst';
+      const tier = Math.max(0, Math.min(SPECIAL_SCRAP_COSTS.length, s.special?.tier ?? Math.max(0, idx)));
+      return { kind: specialUnlockedAt(tier).includes(kind) ? kind : 'burst', tier };
+    })(),
     bossHpLeft: Math.max(0, s.bossHpLeft ?? 0),
     supply: { ...def.supply, ...s.supply, buffs: { ...def.supply.buffs, ...s.supply?.buffs } },
     stats: { ...def.stats, ...s.stats },
     settings: { ...def.settings, ...s.settings },
+    pilotName: (s.pilotName ?? '').trim().replace(/\s+/g, ' ').slice(0, 14),
   };
 }
 
@@ -631,11 +652,54 @@ export class Engine {
   // equipa um tipo de ESPECIAL (troca livre — decisão tática do piloto)
   selectSpecial(kind: ShipSpecialKind) {
     if (this.state.special.kind === kind) return;
+    if (!this.specialUnlocked(kind)) {
+      this.sfx.error();
+      const def = SHIP_SPECIALS.find((x) => x.kind === kind)!;
+      this.push({ type: 'toast', msg: `${def.name} ainda está trancado — desbloqueie com sucata na aba Melhorias.`, color: '#ff8c1e' });
+      return;
+    }
     this.state.special.kind = kind;
     const def = SHIP_SPECIALS.find((x) => x.kind === kind)!;
     this.sfx.buy();
     this.push({ type: 'toast', msg: `ESPECIAL equipado: ${def.name}!`, color: '#ffd94a' });
     this.save();
+  }
+
+  specialUnlocked(kind: ShipSpecialKind): boolean {
+    const idx = SHIP_SPECIALS.findIndex((x) => x.kind === kind);
+    return idx >= 0 && idx <= this.state.special.tier;
+  }
+
+  // custo em sucata para desbloquear o próximo armamento da sequência
+  specialUnlockCost(): number {
+    return this.state.special.tier < SPECIAL_SCRAP_COSTS.length
+      ? SPECIAL_SCRAP_COSTS[this.state.special.tier]
+      : 0;
+  }
+
+  // desbloqueia um armamento trancado com sucata de chefes (sequencial:
+  // laser → torpedo → proton). Clique no botão trancado da aba Melhorias.
+  buySpecialUnlock(kind: ShipSpecialKind): boolean {
+    const idx = SHIP_SPECIALS.findIndex((x) => x.kind === kind);
+    if (idx < 1 || this.specialUnlocked(kind)) return false;
+    if (idx !== this.state.special.tier + 1) {
+      const prev = SHIP_SPECIALS[idx - 1];
+      this.push({ type: 'toast', msg: `Desbloqueie ${prev.name} primeiro.`, color: '#ff8c1e' });
+      return false;
+    }
+    const cost = this.specialUnlockCost();
+    if (this.state.scraps < cost) {
+      this.sfx.error();
+      this.push({ type: 'toast', msg: `Sucata insuficiente: precisa de ${cost}, tem ${Math.floor(this.state.scraps)}. Derrube chefes!`, color: '#ff8c1e' });
+      return false;
+    }
+    this.state.scraps -= cost;
+    this.state.special.tier = idx;
+    const def = SHIP_SPECIALS[idx];
+    this.sfx.research();
+    this.push({ type: 'toast', msg: `${def.name} instalado no hangar! Já pode equipar.`, color: '#52ff7d' });
+    this.save();
+    return true;
   }
 
   prestige(): boolean {
@@ -662,11 +726,35 @@ export class Engine {
     return true;
   }
 
-  toggleSetting(k: 'sfx' | 'music' | 'autoSpecial' | 'autoBuy' | 'scanlines' | 'dmgNums') {
+  toggleSetting(k: 'sfx' | 'music' | 'autoSpecial' | 'autoBuy' | 'scanlines' | 'dmgNums' | 'patrolOffline') {
     this.state.settings[k] = !this.state.settings[k];
     if (k === 'sfx') this.sfx.enabled = this.state.settings.sfx;
     if (k === 'music') this.music.setEnabled(this.state.settings.music);
     this.save();
+    if (k === 'patrolOffline') {
+      this.push({
+        type: 'toast',
+        msg: this.state.settings.patrolOffline
+          ? 'Patrulha offline LIGADA: a nave patrulha mesmo com o jogo fechado.'
+          : 'Patrulha offline DESLIGADA: o jogo só progride com a página aberta.',
+        color: this.state.settings.patrolOffline ? '#52ff7d' : '#ff8c1e',
+      });
+    }
+  }
+
+  // registra/renomeia o piloto (Registro de Piloto na 1ª vez ou aba CONFIG)
+  setPilotName(name: string) {
+    const clean = name.trim().replace(/\s+/g, ' ').slice(0, 14);
+    const wasRegistered = this.state.pilotName !== '';
+    this.state.pilotName = clean || 'Piloto';
+    this.save();
+    this.push({
+      type: 'toast',
+      msg: wasRegistered
+        ? `Registro atualizado. Boa patrulha, ${this.state.pilotName}!`
+        : `Bem-vindo(a) à patrulha, ${this.state.pilotName}!`,
+      color: '#46d8ff',
+    });
   }
 
   // prioridade da compra automática: mais barata / dano primeiro / defesa primeiro
@@ -767,6 +855,23 @@ export class Engine {
     this.lastTick = nowMs;
     this.now = nowMs;
     if (dt < 0) dt = 0;
+
+    // MODO PRESENÇA (PATRULHA OFFLINE desligada): tempo ausente não rende
+    // progresso. Simula só a tolerância curta, congela o relógio interno
+    // (pesquisas e suprimentos avançam só pelo tempo assistido) e segue.
+    if (!this.state.settings.patrolOffline && dt > PATROL_GRACE_MS) {
+      const frozen = dt - PATROL_GRACE_MS;
+      this.now = nowMs - frozen;
+      this.simulate(PATROL_GRACE_MS / 1000, PATROL_GRACE_MS > 3000);
+      this.checkTimers(this.now, true);
+      for (const run of this.state.researchActive) run.endsAt += frozen;
+      this.state.supply.lastAt += frozen;
+      this.state.stats.playMs += PATROL_GRACE_MS;
+      this.now = nowMs;
+      this.save();
+      return;
+    }
+
     this.state.stats.playMs += Math.min(dt, 60_000);
 
     if (dt > APPROX_THRESHOLD_MS) {
@@ -1349,6 +1454,7 @@ export class Engine {
     return {
       credits: st.credits,
       scraps: st.scraps,
+      pilotName: st.pilotName,
       matter: st.stats.matterEarned,
       wave: st.wave,
       bestWave: st.stats.bestWave,
@@ -1359,6 +1465,8 @@ export class Engine {
       maxShield: d.maxShield,
       dead: this.ship.dead,
       specialKind: st.special.kind,
+      specialTier: st.special.tier,
+      specialUnlockCost: this.specialUnlockCost(),
       specialReady: this.ship.specialCd <= 0 && !this.ship.dead,
       specialCdMax: d.specialCdMax,
       nullifier: this.ship.nullifier,

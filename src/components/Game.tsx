@@ -5,7 +5,7 @@
 import { useEffect, useRef, useState, useCallback, useMemo } from 'react';
 import {
   Engine, W, H, UPGRADES, RESEARCHES, SCRAP_UPGRADES, PRESTIGE_WAVE, HULLS,
-  SHIP_SPECIALS, BOSS_ANTI_SPECIAL, AUTO_PRIORITY_LABELS,
+  SHIP_SPECIALS, SPECIAL_SCRAP_COSTS, BOSS_ANTI_SPECIAL, AUTO_PRIORITY_LABELS,
   type Snapshot, type OfflineReport, type UpgradeId, type AutoPriority,
 } from '@/game/engine';
 import { Renderer } from '@/game/render';
@@ -36,6 +36,7 @@ export default function Game() {
   const [snap, setSnap] = useState<Snapshot | null>(null);
   const [toasts, setToasts] = useState<Toast[]>([]);
   const [report, setReport] = useState<OfflineReport | null>(null);
+  const [nameDraft, setNameDraft] = useState('');
 
   useEffect(() => {
     const e = new Engine();
@@ -107,6 +108,9 @@ export default function Game() {
         <div className="modal-overlay" onClick={() => setReport(null)}>
           <div className="modal-card" onClick={(e) => e.stopPropagation()}>
             <div className="pixel text-[13px] c-gold mb-3">RELATÓRIO DE PATRULHA</div>
+            {snap.pilotName && snap.pilotName !== 'Piloto' && (
+              <div className="c-cyan text-[15px] -mt-2 mb-3">Bem-vindo de volta, {snap.pilotName}!</div>
+            )}
             <div className="space-y-1 mb-4">
               <div>Tempo ausente: <span className="c-cyan">{fmtDuration(report.ms)}</span></div>
               <div>O piloto automático rendeu:</div>
@@ -122,6 +126,35 @@ export default function Game() {
               )}
             </div>
             <button className="pbtn gold w-full" onClick={() => setReport(null)}>CONTINUAR PATRULHA</button>
+          </div>
+        </div>
+      )}
+
+      {/* registro de piloto — primeiro acesso: escolha o nome do comandante */}
+      {snap.pilotName === '' && !report && (
+        <div className="modal-overlay">
+          <div className="modal-card">
+            <div className="pixel text-[13px] c-cyan mb-3">REGISTRO DE PILOTO</div>
+            <div className="c-dim mb-4 text-[17px]">
+              Identifique-se para assumir o comando da patrulha espacial.
+              O nome aparece no HUD e nos relatórios — dá para trocar depois
+              na aba <span className="c-cyan">CONFIG</span>.
+            </div>
+            <input
+              className="pinput"
+              maxLength={14}
+              autoFocus
+              placeholder="ex.: Ana, Capitão Rex..."
+              value={nameDraft}
+              onChange={(e) => setNameDraft(e.target.value)}
+              onKeyDown={(e) => { if (e.key === 'Enter') eng.setPilotName(nameDraft); }}
+            />
+            <button className="pbtn gold w-full mt-3" onClick={() => eng.setPilotName(nameDraft)}>
+              ASSUMIR COMANDO
+            </button>
+            <div className="c-dim text-[14px] mt-2 text-center">
+              Deixe vazio para pilotar como “Piloto”.
+            </div>
           </div>
         </div>
       )}
@@ -144,6 +177,7 @@ function GameView({ eng, snap }: { eng: Engine; snap: Snapshot }) {
   const [importText, setImportText] = useState('');
   const [importMsg, setImportMsg] = useState('');
   const [pipOpen, setPipOpen] = useState(false);
+  const [nameDraft, setNameDraft] = useState('');
 
   // renderer + loop de desenho (60 fps quando visível; pausado minimizado é ok,
   // pois o tick externo de 1 Hz + timestamps mantêm a lógica correndo)
@@ -287,17 +321,29 @@ function GameView({ eng, snap }: { eng: Engine; snap: Snapshot }) {
       prSeg.appendChild(btn(AUTO_PRIORITY_LABELS[p].toUpperCase(), `pipBtn${on ? ' on' : ''}`, act(() => eng.setAutoPriority(p))));
     }
     row(opt, 'PRIORIDADE DE COMPRA', prSeg, 'O que a compra automática prioriza: mais barata, dano ou defesa');
+    toggleRow('PATRULHA OFFLINE', s.settings.patrolOffline, act(() => eng.toggleSetting('patrolOffline')), 'LIGADA: a nave patrulha mesmo com o jogo fechado; DESLIGADA: progresso só com a página aberta');
     toggleRow('SCANLINES CRT', s.settings.scanlines, act(() => eng.toggleSetting('scanlines')));
     toggleRow('NÚMEROS DE DANO', s.settings.dmgNums, act(() => eng.toggleSetting('dmgNums')));
 
-    // especial equipado
+    // especial equipado (trancados aparecem com o custo em sucata)
     const sp = section('ESPECIAL EQUIPADO', '#ff8c1e');
     const spSeg = seg();
-    for (const sd of SHIP_SPECIALS) {
+    for (const [i, sd] of SHIP_SPECIALS.entries()) {
+      const unlocked = i <= s.specialTier;
+      const cost = i >= 1 ? SPECIAL_SCRAP_COSTS[i - 1] : 0;
       const on = s.specialKind === sd.kind;
-      spSeg.appendChild(btn(sd.name.toUpperCase(), `pipBtn${on ? ' on' : ''}`, act(() => eng.selectSpecial(sd.kind))));
+      const b = btn(
+        unlocked ? sd.name.toUpperCase() : `${sd.name.toUpperCase()} · ${cost} SC`,
+        `pipBtn${on ? ' on' : ''}`,
+        unlocked ? act(() => eng.selectSpecial(sd.kind)) : () => {},
+      );
+      if (!unlocked) {
+        b.disabled = true;
+        b.title = `Trancado — desbloqueie na aba Melhorias por ${cost} de sucata`;
+      }
+      spSeg.appendChild(b);
     }
-    row(sp, 'TIPO', spSeg, 'Troca livre — decisão tática do piloto');
+    row(sp, 'TIPO', spSeg, 'Troca livre — os armamentos trancados são abertos com sucata de chefes na aba Melhorias');
 
     // compra manual de melhorias
     const upg = section('MELHORIAS — COMPRA MANUAL', '#52ff7d');
@@ -374,6 +420,9 @@ function GameView({ eng, snap }: { eng: Engine; snap: Snapshot }) {
         <span className="pixel text-[10px] c-orange" title="Sucata (drop de chefes)">SC {fmt(snap.scraps)}</span>
         <span className="pixel text-[10px] c-purple" title="Matéria Escura (Saltos Quânticos)">MT {fmt(snap.matter)}</span>
         <span className="pixel text-[10px] c-dim" title="Casco equipado no Hangar">NAVE {snap.hullName}</span>
+        {snap.pilotName !== '' && snap.pilotName !== 'Piloto' && (
+          <span className="pixel text-[10px] c-magenta" title="Piloto registrado — troque o nome na aba CONFIG">PILOTO {snap.pilotName}</span>
+        )}
         <button
           className={`pbtn small ml-auto ${snap.settings.music ? 'gold' : ''}`}
           title="Música ambiente espacial — liga/desliga (tecla M). Começa no primeiro clique na página"
@@ -421,19 +470,32 @@ function GameView({ eng, snap }: { eng: Engine; snap: Snapshot }) {
                     Quando a barra de <span className="c-gold">ESPECIAL</span> encher,
                     clique na tela do jogo ou aperte{' '}
                     <span className="c-cyan">ESPAÇO</span> para lançar o ataque equipado.
-                    Troque o tipo quando quiser — cada um tem seu momento:
+                    A <span className="c-gold">Rajada de Tiros</span> já vem instalada —
+                    os demais armamentos são desbloqueados em sequência com{' '}
+                    <span className="c-orange">sucata de chefes</span>:
                   </div>
                   <div className="grid grid-cols-2 gap-2 mt-2">
-                    {SHIP_SPECIALS.map((s) => {
+                    {SHIP_SPECIALS.map((s, i) => {
                       const cur = snap.specialKind === s.kind;
+                      const unlocked = i <= snap.specialTier;
+                      const cost = i >= 1 ? SPECIAL_SCRAP_COSTS[i - 1] : 0;
+                      const afford = snap.scraps >= cost;
                       return (
                         <button
                           key={s.kind}
                           className={`pbtn small ${cur ? 'gold' : ''}`}
-                          style={cur ? { borderColor: '#ffd94a', background: '#1a1f4a' } : undefined}
-                          onClick={() => eng.selectSpecial(s.kind)}
+                          style={cur ? { borderColor: '#ffd94a', background: '#1a1f4a' } : !unlocked ? { opacity: 0.75 } : undefined}
+                          title={unlocked
+                            ? 'Equipar este ESPECIAL'
+                            : afford
+                              ? `Desbloquear com ${cost} de sucata de chefes`
+                              : `Trancado: precisa de ${cost} de sucata (tem ${Math.floor(snap.scraps)})`}
+                          onClick={() => (unlocked ? eng.selectSpecial(s.kind) : eng.buySpecialUnlock(s.kind))}
                         >
                           {cur ? '> ' : ''}{s.name.toUpperCase()}
+                          {!unlocked && (
+                            <span className={afford ? 'c-gold' : 'c-dim'}> · {cost} SC</span>
+                          )}
                         </button>
                       );
                     })}
@@ -697,6 +759,22 @@ function GameView({ eng, snap }: { eng: Engine; snap: Snapshot }) {
               <>
                 <div className="pcard space-y-2">
                   <div className="pixel text-[9px] c-cyan">OPÇÕES</div>
+                  <label
+                    className="flex items-center justify-between cursor-pointer gap-2"
+                    title="LIGADA (padrão): a nave patrulha mesmo com a aba minimizada ou o jogo fechado — ao voltar, o Relatório de Patrulha mostra o que aconteceu. DESLIGADA (modo presença): nenhum progresso na ausência; pesquisas e suprimentos também pausam até você voltar."
+                  >
+                    <span>
+                      Patrulha offline
+                      <div className="c-dim text-[14px] leading-snug">
+                        {snap.settings.patrolOffline
+                          ? 'LIGADA: a nave patrulha mesmo com o jogo fechado.'
+                          : 'DESLIGADA: modo presença — progresso só com a página aberta.'}
+                      </div>
+                    </span>
+                    <button className="pbtn small shrink-0" onClick={() => eng.toggleSetting('patrolOffline')}>
+                      {snap.settings.patrolOffline ? 'LIGADO' : 'DESLIGADO'}
+                    </button>
+                  </label>
                   <label className="flex items-center justify-between cursor-pointer">
                     <span>Efeitos sonoros chiptune</span>
                     <button className="pbtn small" onClick={() => { eng.toggleSetting('sfx'); eng.sfx.init(); }}>
@@ -756,6 +834,40 @@ function GameView({ eng, snap }: { eng: Engine; snap: Snapshot }) {
                 </div>
 
                 <div className="pcard space-y-2">
+                  <div className="pixel text-[9px] c-magenta">PILOTO</div>
+                  <div className="c-dim text-[15px]">
+                    Nome de registro do comandante da nave — aparece no HUD
+                    e nos relatórios de patrulha.
+                  </div>
+                  <div className="flex gap-2">
+                    <input
+                      className="pinput"
+                      maxLength={14}
+                      placeholder={`atual: ${snap.pilotName || 'Piloto'}`}
+                      value={nameDraft}
+                      onChange={(e) => setNameDraft(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter' && nameDraft.trim()) {
+                          eng.setPilotName(nameDraft);
+                          setNameDraft('');
+                        }
+                      }}
+                    />
+                    <button
+                      className="pbtn small shrink-0"
+                      onClick={() => {
+                        if (nameDraft.trim()) {
+                          eng.setPilotName(nameDraft);
+                          setNameDraft('');
+                        }
+                      }}
+                    >
+                      RENOMEAR
+                    </button>
+                  </div>
+                </div>
+
+                <div className="pcard space-y-2">
                   <div className="pixel text-[9px] c-cyan">SAVE</div>
                   <div className="c-dim text-[15px]">
                     O jogo salva sozinho no navegador. Exporte o código para guardar
@@ -796,7 +908,9 @@ function GameView({ eng, snap }: { eng: Engine; snap: Snapshot }) {
                     Este jogo é <span className="c-cyan">idle</span>: a nave patrulha sozinha.
                     O progresso é calculado pelo relógio do sistema, então{' '}
                     <span className="c-gold">minimize a aba à vontade</span> — ao voltar,
-                    um relatório mostra o que aconteceu. No computador, o botão{' '}
+                    um relatório mostra o que aconteceu. Prefere presença total?
+                    Desligue a <span className="c-gold">Patrulha offline</span> nas OPÇÕES
+                    acima: nada avança na sua ausência. No computador, o botão{' '}
                     <span className="c-cyan">PIP</span> abre uma janela flutuante: a
                     patrulha continua rodando e jogável lá, sempre visível por cima dos
                     outros sites (Chrome/Edge). Lá dentro, o botão{' '}
@@ -808,10 +922,11 @@ function GameView({ eng, snap }: { eng: Engine; snap: Snapshot }) {
                     equipado e compre melhorias na hora. Pesquisas e suprimentos também
                     avançam em tempo real. Clique na tela (ou aperte{' '}
                     <span className="c-cyan">ESPAÇO</span>) para lançar o{' '}
-                    <span className="c-gold">ESPECIAL</span> da nave — escolha entre Rajada
-                    de Tiros, Canhão de Laser, Torpedo de Fótons{' '}
-                    <span className="c-dim">(Star Trek)</span> e Bomba de Prótons{' '}
-                    <span className="c-dim">(Star Wars)</span> na aba Melhorias.
+                    <span className="c-gold">ESPECIAL</span> da nave — a Rajada de Tiros
+                    já vem instalada; desbloqueie o Canhão de Laser, o Torpedo de
+                    Fótons <span className="c-dim">(Star Trek)</span> e a Bomba de
+                    Prótons <span className="c-dim">(Star Wars)</span> com sucata de
+                    chefes na aba Melhorias.
                     <br /><br />
                     <span className="c-red">Cuidado com os chefes</span>: cada um dos 10
                     (Vesparum, Ossarion... até Singularis) tem um ataque especial devastador
