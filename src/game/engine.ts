@@ -18,6 +18,11 @@ const AUTO_BUY_INTERVAL = 2.5; // intervalo entre compras automáticas de melhor
 // PATRULHA OFFLINE desligada (modo presença): gaps acima disso não rendem
 // progresso — o relógio interno (pesquisas, suprimentos) congela junto.
 const PATROL_GRACE_MS = 10 * 1000;
+// ESCUDO ANULADOR: cada carga anula um ATAQUE ESPECIAL de chefe inteiro.
+// Especiais saem a cada ~12 s de luta, então a carga base (1, grátis) com
+// recarga de 45 s bloqueia ~1 em 3 ataques — proteção que se sente, sem
+// tornar os 10 especiais inofensivos. A melhoria soma cargas (até 4 no total).
+const NULLIFIER_RECHARGE_S = 45;
 
 // ---------------------------------------------------------------------------
 // Tipos
@@ -40,7 +45,7 @@ export const UPGRADES: UpgradeDef[] = [
   { id: 'specialCd',  name: 'Capacitor de Fluxo', desc: 'Recarga do ESPECIAL -4% por nível (12s -> ~5s)', base: 140, growth: 1.6, max: 22 },
   { id: 'hull',     name: 'Placas de Casco', desc: '+25% de HP máximo por nível',       base: 20,  growth: 1.3,  max: 999 },
   { id: 'shield',   name: 'Escudo Defletor', desc: '+30% de escudo por nível',          base: 40,  growth: 1.4,  max: 999 },
-  { id: 'nullifier', name: 'Escudo Anulador', desc: '+1 carga que anula o ESPECIAL do chefe (recarga 30s)', base: 400, growth: 3.2, max: 3 },
+  { id: 'nullifier', name: 'Escudo Anulador', desc: '+1 carga que anula o ESPECIAL do chefe (base 1 grátis, recarga 45s)', base: 400, growth: 3.2, max: 3 },
   { id: 'regen',    name: 'Drones de Reparo', desc: '+2 HP/s de regeneração por nível',  base: 30,  growth: 1.5,  max: 999 },
   { id: 'drones',   name: 'Drone de Escolta', desc: '+1 drone de combate por nível',     base: 120, growth: 1.75, max: 12 },
   { id: 'droneDmg', name: 'Módulo Tático',    desc: '+15% de dano dos drones por nível',  base: 80,  growth: 1.35, max: 999 },
@@ -72,20 +77,27 @@ const DEFENSE_UPGS: Set<UpgradeId> = new Set(['hull', 'shield', 'nullifier', 're
 // ---------------------------------------------------------------------------
 // CHEFES — 10 chefes nomeados, um a cada 5 ondas, ciclando e escalando.
 // Cada um tem um ATAQUE ESPECIAL devastador que pune cascos fracos.
-export type SpecialKind = 'radial' | 'missiles' | 'mega' | 'beam';
+export type SpecialKind = 'radial' | 'missiles' | 'mega' | 'beam' | 'nova' | 'web' | 'tide' | 'serpent' | 'rain' | 'spiral';
 
 export const BOSSES: { name: string; title: string; special: SpecialKind; specialName: string }[] = [
   { name: 'Vesparum',   title: 'Colmeia-Mãe',       special: 'radial',  specialName: 'Enxame Orbital' },
   { name: 'Ossarion',   title: 'Caveira Estelar',   special: 'missiles', specialName: 'Ossos Caçadores' },
   { name: 'Dreadnought', title: 'Encouraçado Vivo', special: 'mega',    specialName: 'Canhão Devastador' },
-  { name: 'Solarion',   title: 'Devorador de Sóis', special: 'radial',  specialName: 'Supernova' },
-  { name: 'Aracnys',    title: 'Aranha Cósmica',    special: 'missiles', specialName: 'Teia Teleguiada' },
+  { name: 'Solarion',   title: 'Devorador de Sóis', special: 'nova',     specialName: 'Supernova' },
+  { name: 'Aracnys',    title: 'Aranha Cósmica',    special: 'web',      specialName: 'Teia Teleguiada' },
   { name: 'Nyxarion',   title: 'Olho do Vazio',    special: 'beam',     specialName: 'Olhar Aniquilador' },
-  { name: 'Krillowatt', title: 'Caranguejo Nebular', special: 'radial', specialName: 'Fúria das Marés' },
-  { name: 'Ouroboros',  title: 'Serpente Quântica', special: 'missiles', specialName: 'Presas Perseguidoras' },
-  { name: 'Bastion',    title: 'Fortaleza Blindada', special: 'mega',    specialName: 'Cerco Orbital' },
-  { name: 'Singularis', title: 'Buraco Negro Vivo', special: 'beam',   specialName: 'Horizonte de Eventos' },
+  { name: 'Krillowatt', title: 'Caranguejo Nebular', special: 'tide',   specialName: 'Fúria das Marés' },
+  { name: 'Ouroboros',  title: 'Serpente Quântica', special: 'serpent', specialName: 'Presas Perseguidoras' },
+  { name: 'Bastion',    title: 'Fortaleza Blindada', special: 'rain',    specialName: 'Cerco Orbital' },
+  { name: 'Singularis', title: 'Buraco Negro Vivo', special: 'spiral', specialName: 'Horizonte de Eventos' },
 ];
+
+// Os 10 ATAQUES ESPECIAIS são ÚNICOS por chefe: anel de orbes (Vesparum),
+// mísseis teleguiados (Ossarion), projétil colossal (Dreadnought), duplo
+// anel atrasado (Solarion), muralha com vão + aranhas (Aracnys), feixe
+// contínuo (Nyxarion), ondas cruzando o céu (Krillowatt), investida em fila
+// + presas (Ouroboros), bombardeio carpete (Bastion) e espiral + núcleo
+// mega (Singularis). Um ESCUDO ANULADOR com carga anula o ataque inteiro.
 
 export function bossIndexOf(wave: number): number {
   return (Math.floor(wave / 5) - 1) % BOSSES.length;
@@ -341,7 +353,7 @@ export class Engine {
   particles: Particle[] = [];
   texts: FloatText[] = [];
   lastDeathLoss = 0;
-  ship = { hp: 60, shield: 25, dead: false, respawnCd: 0, invuln: 0, fireCd: 0, droneCd: 0, shieldCd: 0, specialCd: 0, nullifier: 0, nullifierCd: 30, deflectFx: 0, sway: 0 };
+  ship = { hp: 60, shield: 25, dead: false, respawnCd: 0, invuln: 0, fireCd: 0, droneCd: 0, shieldCd: 0, specialCd: 0, nullifier: 1, nullifierCd: NULLIFIER_RECHARGE_S, deflectFx: 0, sway: 0 };
   waveQueue = 0;
   spawnCd = 0;
   bossRespawnCd = 0;
@@ -356,7 +368,7 @@ export class Engine {
     this.music.enabled = this.state.settings.music;
     this.now = Date.now();
     this.lastTick = this.now;
-    this.ship.nullifier = this.state.upg.nullifier; // começa a sessão com cargas cheias
+    this.ship.nullifier = this.derived().nullifierMax; // começa a sessão com cargas cheias (base 1 + níveis)
     this.startWave(this.state.wave, true);
     // progresso offline ao abrir o jogo (usa o lastSeen do save)
     const gap = Date.now() - this.state.lastSeen;
@@ -389,8 +401,7 @@ export class Engine {
       if (!s || s.version !== 1) return false;
       this.state = migrate(s);
       this.enemies = []; this.pBullets = []; this.eBullets = []; this.particles = []; this.texts = []; this.pBeams = []; this.beams = [];
-      this.ship.nullifier = this.state.upg.nullifier;
-      this.ship.specialCd = 0;
+      this.ship.nullifier = this.derived().nullifierMax;
       this.ship.dead = false; this.ship.hp = this.derived().maxHp; this.ship.shield = this.derived().maxShield;
       this.startWave(this.state.wave, true);
       this.push({ type: 'toast', msg: 'Save importado com sucesso!' });
@@ -404,7 +415,7 @@ export class Engine {
     this.state = freshState();
     this.enemies = []; this.pBullets = []; this.eBullets = []; this.particles = []; this.texts = []; this.pBeams = []; this.beams = [];
     this.waveQueue = 0; this.bossRespawnCd = 0;
-    this.ship.nullifier = 0;
+    this.ship.nullifier = 1; // carga base do Escudo Anulador
     this.startWave(1, true);
     this.push({ type: 'toast', msg: 'Universo reiniciado. Boa sorte, piloto!' });
   }
@@ -440,7 +451,7 @@ export class Engine {
     const offlineEff = Math.min(1, 0.5 + 0.1 * su.offline);
     const specialMult = 1 + 0.3 * u.specialDmg;
     const specialCdMax = Math.max(5, 12 * Math.pow(0.96, u.specialCd));
-    const nullifierMax = u.nullifier;
+    const nullifierMax = 1 + u.nullifier; // 1 carga de base + níveis da melhoria (máx. 4)
     return { dmg, fireRate, bullets, crit, critMult, dps, droneCount, droneDmg, droneDps, maxHp, maxShield, regen, credMult, offlineEff, matterMult, specialMult, specialCdMax, nullifierMax };
   }
 
@@ -459,7 +470,7 @@ export class Engine {
       case 'specialCd': return `Recarga do ESPECIAL: ${dec(d.specialCdMax)}s`;
       case 'hull': return `Casco: ${fmt(d.maxHp)} HP`;
       case 'shield': return `Escudo: ${fmt(d.maxShield)} pontos`;
-      case 'nullifier': return d.nullifierMax > 0 ? `Cargas: ${this.ship.nullifier}/${d.nullifierMax} (recarga 30s)` : 'Sem cargas — compre 1 nível';
+      case 'nullifier': return `Cargas: ${this.ship.nullifier}/${d.nullifierMax} (recarga ${NULLIFIER_RECHARGE_S}s)`;
       case 'regen': return `Reparo: ${fmt(d.regen)} HP/s`;
       case 'drones': return `Drones ativos: ${d.droneCount} (${fmt(d.droneDmg)} de dano cada)`;
       case 'droneDmg': return `Dano por drone: ${fmt(d.droneDmg)}`;
@@ -716,7 +727,7 @@ export class Engine {
     this.enemies = []; this.pBullets = []; this.eBullets = []; this.particles = []; this.texts = []; this.pBeams = []; this.beams = [];
     this.waveQueue = 0; this.bossRespawnCd = 0;
     this.ship.dead = false;
-    this.ship.nullifier = 0;
+    this.ship.nullifier = 1; // carga base (os níveis zeraram no salto)
     const d = this.derived();
     this.ship.hp = d.maxHp; this.ship.shield = d.maxShield;
     this.startWave(1, true);
@@ -1003,12 +1014,12 @@ export class Engine {
     // timers da nave
     ship.fireCd -= dt; ship.droneCd -= dt; ship.specialCd -= dt; ship.shieldCd -= dt;
     ship.deflectFx = Math.max(0, ship.deflectFx - dt);
-    // recarga do Escudo Anulador (uma carga a cada 30s, até o máximo)
+    // recarga do Escudo Anulador (uma carga a cada 45s, até o máximo)
     if (d.nullifierMax > 0 && ship.nullifier < d.nullifierMax) {
       ship.nullifierCd -= dt;
-      if (ship.nullifierCd <= 0) { ship.nullifier++; ship.nullifierCd = 30; }
+      if (ship.nullifierCd <= 0) { ship.nullifier++; ship.nullifierCd = NULLIFIER_RECHARGE_S; }
     } else {
-      ship.nullifierCd = Math.min(ship.nullifierCd, 30);
+      ship.nullifierCd = Math.min(ship.nullifierCd, NULLIFIER_RECHARGE_S);
     }
     if (this.banner) { this.banner.t -= dt; if (this.banner.t <= 0) this.banner = null; }
     this.shake = Math.max(0, this.shake - dt * 18);
@@ -1350,6 +1361,100 @@ export class Engine {
         // feixe contínuo travado na posição da nave
         this.beams.push({ x: e.chargeX, y: e.y + 14, life: 1.3, maxLife: 1.3, dps: base * 9, w: 30 });
         if (!fast) this.sfx.beam();
+        break;
+      }
+      case 'nova': {
+        // SUPERNOVA (Solarion): dois anéis concêntricos — o segundo, mais
+        // lento, chega depois como a segunda onda da explosão estelar
+        for (let ring = 0; ring < 2; ring++) {
+          const n = 12, sp = (58 + w * 0.22) * (ring ? 0.55 : 1);
+          for (let i = 0; i < n; i++) {
+            if (this.eBullets.length >= 50) break;
+            const a = (i / n) * Math.PI * 2 + ring * (Math.PI / 12);
+            this.eBullets.push({ x: e.x, y: e.y, vx: Math.cos(a) * sp, vy: Math.sin(a) * sp, dmg: base * 3, player: false, life: 9, kind: 'big' });
+          }
+        }
+        break;
+      }
+      case 'web': {
+        // TEIA TELEGUIADA (Aracnys): muralha de fios com UM vão (a sorte do
+        // vão cair na coluna da nave salva a muralha) + 2 aranhas teleguiadas
+        const gap = Math.floor(Math.random() * 9);
+        for (let i = 0; i < 9; i++) {
+          if (i === gap || i === gap + 1) continue;
+          if (this.eBullets.length >= 50) break;
+          const x = 16 + (W - 32) * (i / 8);
+          this.eBullets.push({ x, y: e.y + 6, vx: 0, vy: 46 + w * 0.2, dmg: base * 3.5, player: false, life: 9, kind: 'big' });
+        }
+        for (let i = 0; i < 2; i++) {
+          if (this.eBullets.length >= 50) break;
+          const a = Math.PI / 2 + (i - 0.5) * 0.5;
+          this.eBullets.push({ x: e.x, y: e.y + 10, vx: Math.cos(a) * 50, vy: Math.sin(a) * 50, dmg: base * 8, player: false, life: 7, kind: 'missile' });
+        }
+        break;
+      }
+      case 'tide': {
+        // FÚRIA DAS MARÉS (Krillowatt): duas ondas diagonais que cruzam o
+        // céu de lados opostos e convergem na nave
+        for (let s = 0; s < 2; s++) {
+          for (let i = 0; i < 8; i++) {
+            if (this.eBullets.length >= 50) break;
+            const y = 18 + i * 11;
+            const x = s === 0 ? -8 : W + 8;
+            const aim = Math.atan2(SHIP_Y - y, W / 2 + (Math.random() * 44 - 22) - x);
+            const sp = 55 + w * 0.2 + i * 2;
+            this.eBullets.push({ x, y, vx: Math.cos(aim) * sp, vy: Math.sin(aim) * sp, dmg: base * 4, player: false, life: 9, kind: 'big' });
+          }
+        }
+        break;
+      }
+      case 'serpent': {
+        // PRESAS PERSEGUIDORAS (Ouroboros): investida em leque — a "boca"
+        // da serpente varre a coluna da nave — + 2 presas teleguiadas
+        const sx = W / 2 + Math.sin(t * 0.9) * 6;
+        const a = Math.atan2(SHIP_Y - e.y, sx - e.x);
+        const sp = 62 + w * 0.22;
+        for (let i = 0; i < 8; i++) {
+          if (this.eBullets.length >= 50) break;
+          const off = (i - 3.5) * 9; // leque: some alinhado, nem tudo acerta
+          this.eBullets.push({ x: e.x - Math.cos(a) * i * 10, y: e.y - Math.sin(a) * i * 10, vx: Math.cos(a) * sp + off, vy: Math.sin(a) * sp, dmg: base * 4, player: false, life: 9, kind: 'big' });
+        }
+        for (let i = 0; i < 2; i++) {
+          if (this.eBullets.length >= 50) break;
+          const am = Math.PI / 2 + (i - 0.5) * 0.6;
+          this.eBullets.push({ x: e.x, y: e.y + 10, vx: Math.cos(am) * 48, vy: Math.sin(am) * 48, dmg: base * 7, player: false, life: 7, kind: 'missile' });
+        }
+        break;
+      }
+      case 'rain': {
+        // CERCO ORBITAL (Bastion): bombardeio carpete — colunas espalhadas
+        // caindo em velocidades variadas + 3 bombas miradas na nave
+        for (let i = 0; i < 11; i++) {
+          if (this.eBullets.length >= 50) break;
+          const x = 10 + ((i * 61) % (W - 20)) + Math.random() * 8;
+          const sp = 42 + w * 0.18 + (i % 4) * 10;
+          this.eBullets.push({ x, y: -6 - i * 3, vx: 0, vy: sp, dmg: base * 3.5, player: false, life: 9, kind: 'big' });
+        }
+        const sx2 = W / 2 + Math.sin(t * 0.9) * 6;
+        for (let i = 0; i < 3; i++) {
+          if (this.eBullets.length >= 50) break;
+          this.eBullets.push({ x: sx2 + (Math.random() * 30 - 15), y: -4, vx: 0, vy: 50 + w * 0.2, dmg: base * 5, player: false, life: 9, kind: 'big' });
+        }
+        break;
+      }
+      case 'spiral': {
+        // HORIZONTE DE EVENTOS (Singularis): disco de acreção — braços em
+        // espiral pelo ângulo áureo — + um núcleo mega colapsando na nave
+        const n = 24;
+        for (let i = 0; i < n; i++) {
+          if (this.eBullets.length >= 50) break;
+          const a = i * 2.39996; // ângulo áureo: espiral girando
+          const sp = 50 + w * 0.18 + (i % 3) * 12;
+          this.eBullets.push({ x: e.x, y: e.y, vx: Math.cos(a) * sp, vy: Math.sin(a) * sp, dmg: base * 2.5, player: false, life: 9, kind: 'big' });
+        }
+        const sx3 = W / 2 + Math.sin(t * 0.9) * 6;
+        const am = Math.atan2(SHIP_Y - e.y, sx3 - e.x);
+        this.eBullets.push({ x: e.x, y: e.y + 12, vx: Math.cos(am) * 55, vy: Math.sin(am) * 55, dmg: base * 8, player: false, life: 10, kind: 'mega' });
         break;
       }
     }

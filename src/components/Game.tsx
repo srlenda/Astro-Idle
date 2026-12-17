@@ -929,11 +929,17 @@ function GameView({ eng, snap }: { eng: Engine; snap: Snapshot }) {
                     chefes na aba Melhorias.
                     <br /><br />
                     <span className="c-red">Cuidado com os chefes</span>: cada um dos 10
-                    (Vesparum, Ossarion... até Singularis) tem um ataque especial devastador
-                    depois de se carregar — invista em <span className="c-cyan">casco e escudo</span>,
-                    compre cascos novos no Hangar e instale o{' '}
-                    <span className="c-cyan">Escudo Anulador</span> para anular o especial
-                    do chefe. Todo chefe também carrega um{' '}
+                    (Vesparum, Ossarion... até Singularis) tem o seu{' '}
+                    <span className="c-red">ataque especial ÚNICO</span> — anel de orbes,
+                    mísseis teleguiados, projétil colossal, supernova dupla, teia com
+                    vão, feixe contínuo, ondas cruzadas, investida de serpente,
+                    bombardeio carpete e espiral gravitacional. A defesa é em camadas:
+                    todo piloto já tem <span className="c-cyan">1 carga do Escudo
+                    Anulador</span> que anula um especial inteiro (regenera a cada 45 s),
+                    a melhoria <span className="c-cyan">Escudo Anulador</span> aumenta
+                    até 4 cargas, e o que passar atinge o{' '}
+                    <span className="c-cyan">Escudo Defletor</span> e o casco. Todo chefe
+                    também carrega um{' '}
                     <span className="c-purple">Escudo Anti-Especial</span> que absorve 60%
                     do dano do ESPECIAL da nave — para derrubá-lo, o segredo é o DPS das
                     melhorias. O dano que você causa num chefe é mantido para sempre:

@@ -24,11 +24,19 @@ depois no CONFIG): ele aparece no HUD e nos relatórios de patrulha.
   de onda (HP e recompensas escalam exponencialmente).
 - **10 CHEFES NOMEADOS** (um a cada 5 ondas, ciclando): Vesparum, Ossarion,
   Dreadnought, Solarion, Aracnys, Nyxarion, Krillowatt, Ouroboros, Bastion e
-  Singularis — cada um com sprite próprio e um **ATAQUE ESPECIAL** (30 s de
-  timer, drop de **sucata**):
-  - **Radial** (anel de orbes) · **Mísseis teleguiados** · **Mega-canhão**
-    (projétil colossal) · **Feixe contínuo**.
+  Singularis — cada um com sprite próprio e um **ATAQUE ESPECIAL ÚNICO**
+  (30 s de timer, drop de **sucata**):
+  - Enxame Orbital (anel de orbes) · Ossos Caçadores (mísseis teleguiados) ·
+    Canhão Devastador (projétil colossal) · Supernova (duplo anel atrasado) ·
+    Teia Teleguiada (muralha com vão + aranhas) · Olhar Aniquilador
+    (feixe contínuo) · Fúria das Marés (ondas cruzando o céu) · Presas
+    Perseguidoras (investida em leque + presas) · Cerco Orbital (bombardeio
+    carpete) · Horizonte de Eventos (espiral + núcleo mega).
   - 1,6 s de telegrafia piscando na tela — dá para ver o que vem.
+- **ESCUDO ANULADOR**: cada carga anula um especial de chefe INTEIRO.
+  Todo piloto começa com **1 carga grátis** (regenera a cada 45 s, até
+  funcionar offline); a melhoria aumenta até **4 cargas**. O que passar
+  atinge o Escudo Defletor e o casco — defesa em camadas.
 - **MELHORIAS** — upgrades compráveis: dano, cadência, multitiro, crítico,
   casco, escudo, drones de reparo, drones de escolta, sucata de valor.
 - **ARMAMENTO PROGRESSIVO** — o ESPECIAL começa com a Rajada de Tiros; o
