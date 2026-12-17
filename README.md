@@ -1,6 +1,6 @@
 # ASTRO IDLE
 
-Jogo **idle de nave espacial** com estética 16-bit (Super Nintendo):
+Jogo **idle de nave espacial** com estética 8-bit:
 sprites desenhados pixel a pixel, starfield em parallax, scanlines CRT,
 fonte pixel e SFX chiptune via Web Audio — tudo gerado por código, sem assets.
 
